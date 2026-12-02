@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal, flushSync } from 'react-dom'
+import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { MapContainer, TileLayer, Popup, ZoomControl, useMap } from 'react-leaflet'
 import L from 'leaflet'
-import { IoCameraOutline, IoHourglassOutline, IoRefresh } from 'react-icons/io5'
+import { IoCameraOutline, IoCloseOutline, IoHourglassOutline, IoRefresh, IoOptionsOutline, IoMapOutline } from 'react-icons/io5'
 import { locate } from 'leaflet.locatecontrol'
 import 'leaflet/dist/leaflet.css'
 import 'leaflet.locatecontrol/dist/L.Control.Locate.min.css'
 import './App.css'
+import CameraImageViewer from './CameraImageViewer.jsx'
 import { cameraPath, compareRoads, inRoute, parseRoute, regionPath, roadPath } from './routes.js'
 
 const UK_CENTER = [54.5, -3]
@@ -28,10 +29,8 @@ const SOURCE_LABELS = {
   essex: 'Essex Highways',
 }
 
-// The map's filter list names regions rather than providers - a visitor
-// cares where the cameras are, not who runs them (the camera panel and
-// credits still name the provider). Listed in display order; any source
-// missing here falls to the end under its provider label.
+// Region names used for browsing cameras, listed in display order.
+// Provider filters use SOURCE_LABELS so the marker source is explicit.
 const REGION_LABELS = {
   national_highways: 'England',
   traffic_scotland: 'Scotland',
@@ -174,8 +173,8 @@ function LocateControl() {
 // Traffic-level colour scale: few/no vehicles reads as blue, heavy traffic
 // as red. Anything at or above this count is treated as "full red".
 const MAX_VEHICLES_FOR_COLOR = 12
-const LOW_TRAFFIC_COLOR = [43, 108, 176] // blue
-const HIGH_TRAFFIC_COLOR = [220, 38, 38] // red
+const LOW_TRAFFIC_COLOR = [46, 127, 190] // blue
+const HIGH_TRAFFIC_COLOR = [229, 113, 70] // coral
 const UNAVAILABLE_COLOR = '#a0a0a0'
 
 function trafficColor(vehicles) {
@@ -253,7 +252,7 @@ function markerStyle(camera) {
   return {
     radius: MARKER_RADIUS,
     weight: 2,
-    color: '#2b2b2b',
+    color: '#254865',
     fillColor: trafficColor(camera.vehicles),
     fillOpacity: 0.9,
   }
@@ -528,6 +527,7 @@ function CameraPanel({ camera, onClose, onNavigate }) {
     }
 
     setOpen(false)
+    setImageExpanded(false)
   }, [camera])
 
   useEffect(() => {
@@ -557,9 +557,9 @@ function CameraPanel({ camera, onClose, onNavigate }) {
     : displayCamera.image_url
 
   return (
-    <aside className={`panel ${open ? 'panel-open' : ''}`}>
+    <aside className={`panel camera-panel ${open ? 'panel-open' : ''}`}>
       <button className="panel-close" onClick={onClose} aria-label="Close">
-        &times;
+        <IoCloseOutline aria-hidden="true" />
       </button>
 
       <div className="panel-image-frame">
@@ -567,16 +567,18 @@ function CameraPanel({ camera, onClose, onNavigate }) {
           <div className="panel-image-loading">Loading…</div>
         )}
 
+        <button className="panel-image-expand" onClick={() => setImageExpanded(true)} aria-label="Expand camera image" title="Expand camera image">
         <img
           className="panel-image"
           key={displayCamera.id}
           src={imageSrc}
           alt={displayCamera.name || `Camera ${displayCamera.id}`}
-          onClick={() => setImageExpanded(true)}
           onLoad={() => setImageLoaded(true)}
           onError={() => setImageLoaded(true)}
           style={{ visibility: imageLoaded ? 'visible' : 'hidden' }}
         />
+        <span className="image-expand-label">Enlarge</span>
+        </button>
       </div>
 
       <h2 className="panel-title">
@@ -606,8 +608,8 @@ function CameraPanel({ camera, onClose, onNavigate }) {
         <dt>Direction</dt>
         <dd>{displayCamera.direction || '—'}</dd>
 
-        <dt>Source</dt>
-        <dd>{displayCamera.source}</dd>
+        <dt>Provider</dt>
+        <dd>{SOURCE_LABELS[displayCamera.source] || displayCamera.source}</dd>
 
         <dt>Vehicles</dt>
         <dd>{displayCamera.vehicles ?? '—'}</dd>
@@ -616,22 +618,7 @@ function CameraPanel({ camera, onClose, onNavigate }) {
       <h3>Traffic history</h3>
       <TrafficHistory cameraId={displayCamera.id} />
 
-      {imageExpanded && createPortal(
-        // Rendered outside `.panel` via a portal - `.panel`'s slide-in
-        // `transform` would otherwise make this fixed overlay position
-        // itself relative to the panel's box instead of the viewport.
-        <div className="image-lightbox" onClick={() => setImageExpanded(false)}>
-          <button
-            className="lightbox-close"
-            onClick={() => setImageExpanded(false)}
-            aria-label="Close"
-          >
-            &times;
-          </button>
-          <img key={displayCamera.id} src={imageSrc} alt={displayCamera.name || `Camera ${displayCamera.id}`} />
-        </div>,
-        document.body
-      )}
+      {imageExpanded && <CameraImageViewer key={displayCamera.id} src={imageSrc} name={displayCamera.name || `Camera ${displayCamera.id}`} onClose={() => setImageExpanded(false)} />}
     </aside>
   )
 }
@@ -681,7 +668,7 @@ function PlacePanel({ route, cameras, onClose, onNavigate }) {
   return (
     <aside className="panel panel-open place-panel">
       <button className="panel-close" onClick={onClose} aria-label="Close">
-        &times;
+        <IoCloseOutline aria-hidden="true" />
       </button>
 
       <h2>{title}</h2>
@@ -870,7 +857,7 @@ function CameraSearch({ cameras, onSelect }) {
       <input
         type="search"
         className="camera-search-input"
-        placeholder="Search cameras…"
+        placeholder="Search road or camera…"
         aria-label="Search cameras"
         value={query}
         onChange={(event) => {
@@ -901,8 +888,19 @@ function CameraSearch({ cameras, onSelect }) {
   )
 }
 
+function OverviewControl({ overviewKey }) {
+  const map = useMap()
+  useEffect(() => {
+    if (overviewKey) map.flyTo(UK_CENTER, 6, { duration: 0.7 })
+  }, [map, overviewKey])
+  return null
+}
+
 function App() {
   const [cameras, setCameras] = useState([])
+  const [filtersOpen, setFiltersOpen] = useState(true)
+  const [overviewKey, setOverviewKey] = useState(0)
+  const [cameraError, setCameraError] = useState(false)
   // The URL is the source of truth for what's open - /camera/<id>,
   // /road/<road> or /region/<region> (see routes.js).
   const [route, setRoute] = useState(() => parseRoute(window.location.pathname))
@@ -951,9 +949,12 @@ function App() {
     setRefreshing(true)
 
     return fetch('/api/cameras')
-      .then((response) => response.json())
-      .then(setCameras)
-      .catch(() => {})
+      .then((response) => {
+        if (!response.ok) throw new Error('Cameras unavailable')
+        return response.json()
+      })
+      .then((data) => { setCameras(data); setCameraError(false) })
+      .catch(() => setCameraError(true))
       .finally(() => setRefreshing(false))
   }
 
@@ -1018,12 +1019,17 @@ function App() {
 
   return (
     <div className="app">
+      <main className="map-workspace" aria-label="UK live traffic map">
       <div className="top-left-panel">
         {/* The page's one heading - the logo's alt text reads as its title. */}
-        <div className="panel-header">
+        <div className="panel-header map-toolbar">
           <h1 className="app-title">
             <img className="app-logo" src="/logo.png" alt="OpenHighways" />
           </h1>
+
+          <div className="toolbar-actions">
+            <button className={`toolbar-button ${filtersOpen ? 'active' : ''}`} onClick={() => setFiltersOpen(!filtersOpen)} aria-label="Camera filters" aria-expanded={filtersOpen} title="Camera filters"><IoOptionsOutline /></button>
+            <button className="toolbar-button" onClick={() => { navigate('/', { focus: true }); setOverviewKey((key) => key + 1) }} aria-label="Show UK overview" title="Show UK overview"><IoMapOutline /></button>
 
           <button
             className="refresh-button"
@@ -1036,17 +1042,22 @@ function App() {
               ? <IoHourglassOutline className="refresh-icon" />
               : <IoRefresh className="refresh-icon" />}
           </button>
+          </div>
         </div>
 
+        <div className="map-discovery">
         <CameraSearch
           cameras={visibleCameras}
           onSelect={(camera) => navigate(cameraPath(camera), { focus: true })}
         />
+        {!filtersOpen && <p className="camera-count">{visibleCameras.length.toLocaleString('en-GB')} cameras shown</p>}
+        {cameraError && <p className="camera-feed-error" role="status">Camera updates unavailable. Retrying automatically.</p>}
 
-        {sources.length > 0 && (
+        {filtersOpen && sources.length > 0 && (
           <div className="source-filter">
+            <div className="filter-heading"><strong>Providers</strong><span>{visibleCameras.length.toLocaleString('en-GB')} cameras shown</span></div>
             {sources.map((source) => {
-              const label = REGION_LABELS[source] || SOURCE_LABELS[source] || source
+              const label = SOURCE_LABELS[source] || source
 
               return (
                 // Only the checkbox toggles the filter - the name opens that
@@ -1072,12 +1083,13 @@ function App() {
           </div>
         )}
 
-        <div className="app-footer">
+        {filtersOpen && <div className="app-footer">
           <a href="https://jamesdillon.uk" target="_blank" rel="noreferrer">jamesdillon.uk</a>
           <span>&middot;</span>
           <span>{APP_VERSION}</span>
           <span>&middot;</span>
           <a href={REPO_URL} target="_blank" rel="noreferrer">GitHub</a>
+        </div>}
         </div>
       </div>
 
@@ -1092,10 +1104,12 @@ function App() {
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          className="road-map-tiles"
         />
 
         <CameraLayer cameras={visibleCameras} onSelect={selectCamera} />
         <MapFocus route={route} cameras={cameras} focusKey={focusKey} />
+        <OverviewControl overviewKey={overviewKey} />
 
         {/* One popup that follows the selection, not one bound to every
             marker - thousands of idle Leaflet popups were part of the lag. */}
@@ -1111,6 +1125,7 @@ function App() {
       </MapContainer>
 
       <SourceCredits />
+      <div className="map-legend" aria-label="Map legend"><span><i className="legend-dot" />Lighter traffic</span><span><i className="legend-dot legend-heavy" />More vehicles</span></div>
 
       {(route.type === 'road' || route.type === 'region') && (
         <PlacePanel
@@ -1126,6 +1141,7 @@ function App() {
         onClose={() => navigate(returnPath.current)}
         onNavigate={(path) => navigate(path, { focus: true })}
       />
+      </main>
     </div>
   )
 }
